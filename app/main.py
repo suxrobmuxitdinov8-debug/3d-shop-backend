@@ -1,0 +1,38 @@
+import logging
+from contextlib import asynccontextmanager
+from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
+from aiogram.types import Update
+from app.config import settings
+from app.database import init_db
+from app.bot.handlers import bot, dispatcher
+from app.routers import products, orders, admin
+
+logging.basicConfig(level=logging.INFO)
+log = logging.getLogger(__name__)
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    await init_db()
+    await bot.set_webhook(url=f"{settings.WEBHOOK_BASE_URL}/webhook", drop_pending_updates=True)
+    log.info("Webhook: %s/webhook", settings.WEBHOOK_BASE_URL)
+    yield
+    await bot.session.close()
+
+app = FastAPI(title="3D Print Mini App", lifespan=lifespan)
+app.add_middleware(CORSMiddleware, allow_origins=[settings.FRONTEND_ORIGIN],
+                   allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
+
+@app.get("/health")
+async def health(): return {"status": "ok"}
+
+@app.post("/webhook")
+async def wh(r: Request):
+    data = await r.json()
+    u = Update.model_validate(data, context={"bot": bot})
+    await dispatcher.feed_update(bot, u)
+    return {"ok": True}
+
+app.include_router(products.router, prefix="/api/products", tags=["products"])
+app.include_router(orders.router, prefix="/api/orders", tags=["orders"])
+app.include_router(admin.router, prefix="/api/admin", tags=["admin"])
