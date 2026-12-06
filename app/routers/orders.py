@@ -24,6 +24,7 @@ async def create_order(p: OrderCreate, db: AsyncSession = Depends(get_db), tg: d
     for it in p.items:
         prod = await db.get(Product, it.product_id)
         if not prod or not prod.is_active: raise HTTPException(400, f"Товар #{it.product_id} недоступен")
+        if prod.stock < it.quantity: raise HTTPException(400, f"Товара #{it.product_id} недостаточно на складе")
         if currency is None: currency = prod.currency
         if prod.currency != currency: raise HTTPException(400, "Все товары в заказе должны быть в одной валюте")
         line_total = prod.price * it.quantity
@@ -31,6 +32,7 @@ async def create_order(p: OrderCreate, db: AsyncSession = Depends(get_db), tg: d
         items.append(OrderItem(product_id=prod.id, quantity=it.quantity, price=prod.price, currency=prod.currency))
         lines.append(f"• {prod.title} × {it.quantity} — {line_total} {prod.currency.value}")
         prod.sales_count += it.quantity
+        prod.stock -= it.quantity
     order = Order(user_id=user.id, total=total, currency=currency, contact_name=p.contact_name,
                   contact_phone=p.contact_phone, address=p.address, comment=p.comment,
                   status=OrderStatus.NEW, items=items)

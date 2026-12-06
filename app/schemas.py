@@ -7,6 +7,7 @@ class ProductOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: int; title: str; description: str; price: Decimal; currency: Currency
     image_url: str | None; creality_url: str | None; is_active: bool
+    stock: int = 0
 
 class ProductIn(BaseModel):
     title: str = Field(min_length=1, max_length=200)
@@ -16,6 +17,7 @@ class ProductIn(BaseModel):
     image_url: str | None = None
     creality_url: str | None = None
     is_active: bool = True
+    stock: int = 0
 
 class OrderItemIn(BaseModel):
     product_id: int
