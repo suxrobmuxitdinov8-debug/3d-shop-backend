@@ -1,7 +1,7 @@
 import enum
 from datetime import datetime
 from decimal import Decimal
-from sqlalchemy import String, Integer, Numeric, Boolean, ForeignKey, Text, DateTime, Enum, func
+from sqlalchemy import String, Integer, BigInteger, Numeric, Boolean, ForeignKey, Text, DateTime, Enum, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.database import Base
 
@@ -16,7 +16,7 @@ class OrderStatus(str, enum.Enum):
 class User(Base):
     __tablename__ = "users"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    telegram_id: Mapped[int] = mapped_column(Integer, unique=True, index=True)
+    telegram_id: Mapped[int] = mapped_column(BigInteger, unique=True, index=True)
     username: Mapped[str|None] = mapped_column(String(64), nullable=True)
     first_name: Mapped[str|None] = mapped_column(String(128), nullable=True)
     address: Mapped[str|None] = mapped_column(String(512), nullable=True)
