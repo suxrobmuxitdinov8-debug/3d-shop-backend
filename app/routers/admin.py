@@ -45,6 +45,7 @@ async def ss(p: StoreStatus, db: AsyncSession = Depends(get_db)):
     s = await db.get(StoreSetting, 1)
     if not s: s = StoreSetting(id=1, orders_open=p.orders_open); db.add(s)
     else: s.orders_open = p.orders_open
+    if p.available_colors is not None: s.available_colors = p.available_colors
     await db.commit(); return StoreStatus(orders_open=s.orders_open)
 
 @router.get("/analytics", dependencies=[Depends(require_admin)])

@@ -48,6 +48,9 @@ class Order(Base):
     contact_phone: Mapped[str] = mapped_column(String(40))
     address: Mapped[str|None] = mapped_column(String(512), nullable=True)
     comment: Mapped[str|None] = mapped_column(String(1000), nullable=True)
+    custom_url: Mapped[str|None] = mapped_column(String(500), nullable=True)
+    custom_weight: Mapped[int|None] = mapped_column(Integer, nullable=True)
+    custom_color: Mapped[str|None] = mapped_column(String(50), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)
     user: Mapped["User"] = relationship(back_populates="orders")
     items: Mapped[list["OrderItem"]] = relationship(back_populates="order", cascade="all, delete-orphan")
@@ -75,3 +78,4 @@ class StoreSetting(Base):
     __tablename__ = "store_settings"
     id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
     orders_open: Mapped[bool] = mapped_column(Boolean, default=True)
+    available_colors: Mapped[str] = mapped_column(String(500), default="Черный, Белый, Серый")

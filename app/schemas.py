@@ -29,6 +29,9 @@ class OrderCreate(BaseModel):
     contact_phone: str = Field(min_length=3, max_length=40)
     address: str | None = None
     comment: str | None = None
+    custom_url: str | None = None
+    custom_weight: int | None = None
+    custom_color: str | None = None
 
 class OrderItemOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
@@ -50,3 +53,4 @@ class NewsOut(BaseModel):
 
 class StoreStatus(BaseModel):
     orders_open: bool
+    available_colors: str | None = None
