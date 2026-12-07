@@ -54,3 +54,14 @@ class NewsOut(BaseModel):
 class StoreStatus(BaseModel):
     orders_open: bool
     available_colors: str | None = None
+
+class UserOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    telegram_id: int
+    username: str | None
+    first_name: str | None
+    rating: int
+
+class UserRate(BaseModel):
+    rating: int
