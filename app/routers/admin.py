@@ -1,10 +1,12 @@
 from fastapi import APIRouter, Depends, Header, HTTPException
 from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import AsyncSession
+from datetime import datetime, timezone, timedelta
+
 from app.config import settings
 from app.database import get_db
-from app.models import Product, Order, News, StoreSetting, OrderStatus
-from app.schemas import ProductIn, ProductOut, NewsIn, NewsOut, StoreStatus
+from app.models import Product, Order, News, StoreSetting, OrderStatus, User
+from app.schemas import ProductIn, ProductOut, NewsIn, NewsOut, StoreStatus, UserOut, UserRate
 
 router = APIRouter()
 
@@ -18,13 +20,6 @@ async def l(db: AsyncSession = Depends(get_db)):
 @router.post("/products", response_model=ProductOut, dependencies=[Depends(require_admin)])
 async def c(data: ProductIn, db: AsyncSession = Depends(get_db)):
     p = Product(**data.model_dump()); db.add(p); await db.commit(); await db.refresh(p); return p
-
-@router.put("/products/{pid}", response_model=ProductOut, dependencies=[Depends(require_admin)])
-async def u(pid: int, data: ProductIn, db: AsyncSession = Depends(get_db)):
-    p = await db.get(Product, pid)
-    if not p: raise HTTPException(404)
-    for k, v in data.model_dump().items(): setattr(p, k, v)
-    await db.commit(); await db.refresh(p); return p
 
 @router.delete("/products/{pid}", dependencies=[Depends(require_admin)])
 async def d(pid: int, db: AsyncSession = Depends(get_db)):
@@ -44,9 +39,47 @@ async def nc(data: NewsIn, db: AsyncSession = Depends(get_db)):
 async def ss(p: StoreStatus, db: AsyncSession = Depends(get_db)):
     s = await db.get(StoreSetting, 1)
     if not s: s = StoreSetting(id=1, orders_open=p.orders_open); db.add(s)
-    else: s.orders_open = p.orders_open
-    if p.available_colors is not None: s.available_colors = p.available_colors
-    await db.commit(); return StoreStatus(orders_open=s.orders_open)
+    else:
+        s.orders_open = p.orders_open
+        if p.available_colors is not None: s.available_colors = p.available_colors
+    await db.commit(); return StoreStatus(orders_open=s.orders_open, available_colors=s.available_colors)
+
+@router.get("/users", response_model=list[UserOut], dependencies=[Depends(require_admin)])
+async def get_users(db: AsyncSession = Depends(get_db)):
+    return list(await db.scalars(select(User).order_by(User.created_at.desc())))
+
+@router.post("/users/{user_id}/rate", dependencies=[Depends(require_admin)])
+async def rate_user(user_id: int, data: UserRate, db: AsyncSession = Depends(get_db)):
+    u = await db.get(User, user_id)
+    if not u: raise HTTPException(404)
+    u.rating = data.rating
+    await db.commit(); await db.refresh(u)
+    return {"ok": True}
+
+@router.get("/orders", dependencies=[Depends(require_admin)])
+async def get_all_orders(db: AsyncSession = Depends(get_db)):
+    from sqlalchemy.orm import selectinload
+    orders = await db.scalars(select(Order).options(selectinload(Order.items)).order_by(Order.created_at.desc()))
+    res = []
+    for o in orders:
+        res.append({
+            "id": o.id, "status": o.status.value, "total": float(o.total),
+            "contact_name": o.contact_name, "contact_phone": o.contact_phone,
+            "created_at": o.created_at.isoformat(),
+            "custom_url": o.custom_url, "custom_weight": o.custom_weight, "custom_color": o.custom_color,
+            "items": [{"product_id": i.product_id, "quantity": i.quantity, "price": float(i.price)} for i in o.items]
+        })
+    return res
+
+@router.put("/orders/{order_id}/cancel", dependencies=[Depends(require_admin)])
+async def cancel_order(order_id: int, db: AsyncSession = Depends(get_db)):
+    o = await db.get(Order, order_id)
+    if not o: raise HTTPException(404)
+    if o.status != OrderStatus.NEW: raise HTTPException(400, "Только новые заказы можно отменить")
+    if datetime.now(timezone.utc) - o.created_at.replace(tzinfo=timezone.utc) > timedelta(hours=3):
+        raise HTTPException(400, "Нельзя отменить заказ спустя 3 часа")
+    o.status = OrderStatus.CANCELLED
+    await db.commit(); return {"ok": True}
 
 @router.get("/analytics", dependencies=[Depends(require_admin)])
 async def an(db: AsyncSession = Depends(get_db)):
