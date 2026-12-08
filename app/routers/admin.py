@@ -89,3 +89,39 @@ async def an(db: AsyncSession = Depends(get_db)):
     top = await db.scalars(select(Product).order_by(Product.sales_count.desc()).limit(5))
     return {"total_orders": total, "total_revenue": float(revenue or 0), "new_orders": new,
             "top_products": [{"id": p.id, "title": p.title, "sales": p.sales_count, "currency": p.currency.value} for p in top]}
+
+from fastapi.responses import StreamingResponse
+import csv
+import io
+from datetime import date
+
+@router.get("/dashboard", dependencies=[Depends(require_admin)])
+async def get_dashboard(db: AsyncSession = Depends(get_db)):
+    today = datetime.now(timezone.utc).date()
+    orders_today = await db.scalar(select(func.count(Order.id)).where(func.date(Order.created_at) == today))
+    revenue_today = await db.scalar(select(func.coalesce(func.sum(Order.total), 0)).where(func.date(Order.created_at) == today))
+    new_clients = await db.scalar(select(func.count(User.id)).where(func.date(User.created_at) == today))
+    in_printing = await db.scalar(select(func.count(Order.id)).where(Order.status == OrderStatus.PRINTING))
+    aov = await db.scalar(select(func.avg(Order.total)))
+    return {"orders_today": orders_today or 0, "revenue_today": float(revenue_today or 0), "new_clients": new_clients or 0, "in_printing": in_printing or 0, "aov": float(aov or 0)}
+
+@router.get("/chart", dependencies=[Depends(require_admin)])
+async def get_chart(db: AsyncSession = Depends(get_db)):
+    today = datetime.now(timezone.utc).date()
+    days = [today - timedelta(days=i) for i in range(6, -1, -1)]
+    res = []
+    for d in days:
+        rev = await db.scalar(select(func.coalesce(func.sum(Order.total), 0)).where(func.date(Order.created_at) == d))
+        res.append({"date": d.strftime("%d.%m"), "revenue": float(rev or 0)})
+    return res
+
+@router.get("/export/orders", dependencies=[Depends(require_admin)])
+async def export_orders(db: AsyncSession = Depends(get_db)):
+    orders = await db.scalars(select(Order).order_by(Order.created_at.desc()))
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow(["ID", "Дата", "Имя", "Телефон", "Сумма", "Статус"])
+    for o in orders:
+        writer.writerow([o.id, o.created_at.isoformat(), o.contact_name, o.contact_phone, float(o.total), o.status.value])
+    output.seek(0)
+    return StreamingResponse(output, media_type="text/csv", headers={"Content-Disposition": "attachment; filename=orders.csv"})
