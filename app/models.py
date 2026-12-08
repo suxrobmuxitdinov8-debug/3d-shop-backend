@@ -6,8 +6,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.database import Base
 
 class Currency(str, enum.Enum):
-    UZS = "UZS"
-    USD = "USD"
+    UZS = "UZS"; USD = "USD"
 
 class OrderStatus(str, enum.Enum):
     NEW = "new"; CONFIRMED = "confirmed"; PRINTING = "printing"
@@ -20,6 +19,9 @@ class User(Base):
     username: Mapped[str|None] = mapped_column(String(64), nullable=True)
     first_name: Mapped[str|None] = mapped_column(String(128), nullable=True)
     address: Mapped[str|None] = mapped_column(String(512), nullable=True)
+    rating: Mapped[int] = mapped_column(Integer, default=0)
+    notes: Mapped[str] = mapped_column(Text, default="")
+    tags: Mapped[str] = mapped_column(String(500), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     orders: Mapped[list["Order"]] = relationship(back_populates="user")
 
@@ -33,8 +35,9 @@ class Product(Base):
     image_url: Mapped[str|None] = mapped_column(String(500), nullable=True)
     creality_url: Mapped[str|None] = mapped_column(String(500), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
-    sales_count: Mapped[int] = mapped_column(Integer, default=0)
     stock: Mapped[int] = mapped_column(Integer, default=0)
+    sales_count: Mapped[int] = mapped_column(Integer, default=0)
+    weight_grams: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 class Order(Base):
@@ -51,6 +54,9 @@ class Order(Base):
     custom_url: Mapped[str|None] = mapped_column(String(500), nullable=True)
     custom_weight: Mapped[int|None] = mapped_column(Integer, nullable=True)
     custom_color: Mapped[str|None] = mapped_column(String(50), nullable=True)
+    priority: Mapped[int] = mapped_column(Integer, default=0)
+    is_failed: Mapped[bool] = mapped_column(Boolean, default=False)
+    print_cost: Mapped[Decimal] = mapped_column(Numeric(10, 2), default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)
     user: Mapped["User"] = relationship(back_populates="orders")
     items: Mapped[list["OrderItem"]] = relationship(back_populates="order", cascade="all, delete-orphan")
@@ -79,3 +85,26 @@ class StoreSetting(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
     orders_open: Mapped[bool] = mapped_column(Boolean, default=True)
     available_colors: Mapped[str] = mapped_column(String(500), default="Черный, Белый, Серый")
+    cost_per_gram: Mapped[int] = mapped_column(Integer, default=500)
+    banner_text: Mapped[str] = mapped_column(String(500), default="")
+    banner_image: Mapped[str|None] = mapped_column(String(500), nullable=True)
+    banner_active: Mapped[bool] = mapped_column(Boolean, default=False)
+
+class Filament(Base):
+    __tablename__ = "filaments"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    color: Mapped[str] = mapped_column(String(50))
+    material: Mapped[str] = mapped_column(String(50), default="PLA")
+    grams_total: Mapped[int] = mapped_column(Integer, default=1000)
+    grams_left: Mapped[int] = mapped_column(Integer, default=1000)
+    cost_per_gram: Mapped[Decimal] = mapped_column(Numeric(10, 2), default=500)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+class PromoCode(Base):
+    __tablename__ = "promo_codes"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    code: Mapped[str] = mapped_column(String(50), unique=True)
+    discount_percent: Mapped[int] = mapped_column(Integer, default=10)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
