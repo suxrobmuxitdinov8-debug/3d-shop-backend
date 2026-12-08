@@ -20,7 +20,7 @@ async def lifespan(app: FastAPI):
     await bot.session.close()
 
 app = FastAPI(title="3D Print Mini App", lifespan=lifespan)
-app.add_middleware(CORSMiddleware, allow_origins=[o.strip() for o in settings.FRONTEND_ORIGIN.split(",")],
+app.add_middleware(CORSMiddleware, allow_origin_regex=r"https://.*\.pages\.dev",,
                    allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
 
 @app.get("/health")
