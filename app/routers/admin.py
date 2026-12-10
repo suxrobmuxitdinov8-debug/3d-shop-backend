@@ -8,7 +8,7 @@ from datetime import datetime, timezone, timedelta
 from app.config import settings
 from app.database import get_db
 from app.models import Filament, PromoCode,  Product, Order, News, StoreSetting, OrderStatus, User
-from app.schemas import FilamentIn, FilamentOut, PromoIn, PromoOut,  ProductIn, ProductOut, NewsIn, NewsOut, StoreStatus, UserOut, UserRate
+from app.schemas import OrderAction,  FilamentIn, FilamentOut, PromoIn, PromoOut,  ProductIn, ProductOut, NewsIn, NewsOut, StoreStatus, UserOut, UserRate
 
 router = APIRouter()
 
@@ -183,3 +183,30 @@ async def upload_image(file: UploadFile = File(...), _: bool = Depends(require_a
         return {"url": res["secure_url"]}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+
+
+
+
+@router.put("/orders/{order_id}")
+async def update_order(order_id: int, body: OrderAction, db: AsyncSession = Depends(get_db), _: bool = Depends(require_admin)):
+    res = await db.execute(select(Order).where(Order.id == order_id))
+    order = res.scalar_one_or_none()
+    if not order:
+        raise HTTPException(404, "Order not found")
+    if body.status is not None: order.status = body.status
+    if body.priority is not None: order.priority = body.priority
+    if body.is_failed is not None: order.is_failed = body.is_failed
+    if body.print_cost is not None: order.print_cost = body.print_cost
+    await db.commit()
+    return {"ok": True}
+
+@router.put("/orders/{order_id}/cancel")
+async def cancel_order(order_id: int, db: AsyncSession = Depends(get_db), _: bool = Depends(require_admin)):
+    res = await db.execute(select(Order).where(Order.id == order_id))
+    order = res.scalar_one_or_none()
+    if not order:
+        raise HTTPException(404, "Order not found")
+    order.status = OrderStatus.CANCELLED
+    await db.commit()
+    return {"ok": True}
