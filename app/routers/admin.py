@@ -1,6 +1,6 @@
 import cloudinary.uploader
 import cloudinary
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import UploadFile, File, APIRouter, Depends, Header, HTTPException
 from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import AsyncSession
 from datetime import datetime, timezone, timedelta
