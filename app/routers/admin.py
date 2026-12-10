@@ -1,3 +1,5 @@
+import cloudinary.uploader
+import cloudinary
 from fastapi import APIRouter, Depends, Header, HTTPException
 from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -172,3 +174,12 @@ async def delete_news(news_id: int, db: AsyncSession = Depends(get_db), _: bool 
     await db.execute(delete(News).where(News.id == news_id))
     await db.commit()
     return {"ok": True}
+
+
+@router.post("/upload")
+async def upload_image(file: UploadFile = File(...), _: bool = Depends(require_admin)):
+    try:
+        res = cloudinary.uploader.upload(file.file, folder="3d_shop")
+        return {"url": res["secure_url"]}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
