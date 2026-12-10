@@ -38,7 +38,10 @@ async def create_order(p: OrderCreate, db: AsyncSession = Depends(get_db), tg: d
                   status=OrderStatus.NEW, items=items)
     db.add(order); await db.commit()
     order = await db.scalar(select(Order).where(Order.id == order.id).options(selectinload(Order.items)))
-    await notify_admin_new_order(order.id, order.contact_name, order.contact_phone,
+    await notify_admin_new_order(
+            user_telegram_id=user.telegram_id,
+            user_username=user.username,
+            user_first_name=user.first_name,order.id, order.contact_name, order.contact_phone,
                                  order.total, order.currency.value, "\n".join(lines), order.address, order.comment)
     return order
 

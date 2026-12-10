@@ -166,3 +166,9 @@ async def delete_promo(pid: int, db: AsyncSession = Depends(get_db), _: bool = D
     await db.execute(delete(PromoCode).where(PromoCode.id == pid))
     await db.commit()
     return {"ok": True}
+
+@router.delete("/news/{news_id}")
+async def delete_news(news_id: int, db: AsyncSession = Depends(get_db), _: bool = Depends(require_admin)):
+    await db.execute(delete(News).where(News.id == news_id))
+    await db.commit()
+    return {"ok": True}
