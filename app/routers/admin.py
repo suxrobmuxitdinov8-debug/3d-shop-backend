@@ -5,8 +5,8 @@ from datetime import datetime, timezone, timedelta
 
 from app.config import settings
 from app.database import get_db
-from app.models import Product, Order, News, StoreSetting, OrderStatus, User
-from app.schemas import ProductIn, ProductOut, NewsIn, NewsOut, StoreStatus, UserOut, UserRate
+from app.models import Filament, PromoCode,  Product, Order, News, StoreSetting, OrderStatus, User
+from app.schemas import FilamentIn, FilamentOut, PromoIn, PromoOut,  ProductIn, ProductOut, NewsIn, NewsOut, StoreStatus, UserOut, UserRate
 
 router = APIRouter()
 
@@ -125,3 +125,44 @@ async def export_orders(db: AsyncSession = Depends(get_db)):
         writer.writerow([o.id, o.created_at.isoformat(), o.contact_name, o.contact_phone, float(o.total), o.status.value])
     output.seek(0)
     return StreamingResponse(output, media_type="text/csv", headers={"Content-Disposition": "attachment; filename=orders.csv"})
+
+
+# === FILAMENTS ===
+@router.get("/filaments", response_model=list[FilamentOut])
+async def get_filaments(db: AsyncSession = Depends(get_db), _: bool = Depends(require_admin)):
+    res = await db.execute(select(Filament).order_by(Filament.id.desc()))
+    return res.scalars().all()
+
+@router.post("/filaments", response_model=FilamentOut)
+async def create_filament(body: FilamentIn, db: AsyncSession = Depends(get_db), _: bool = Depends(require_admin)):
+    f = Filament(**body.model_dump())
+    db.add(f)
+    await db.commit()
+    await db.refresh(f)
+    return f
+
+@router.delete("/filaments/{fid}")
+async def delete_filament(fid: int, db: AsyncSession = Depends(get_db), _: bool = Depends(require_admin)):
+    await db.execute(delete(Filament).where(Filament.id == fid))
+    await db.commit()
+    return {"ok": True}
+
+# === PROMO CODES ===
+@router.get("/promos", response_model=list[PromoOut])
+async def get_promos(db: AsyncSession = Depends(get_db), _: bool = Depends(require_admin)):
+    res = await db.execute(select(PromoCode).order_by(PromoCode.id.desc()))
+    return res.scalars().all()
+
+@router.post("/promos", response_model=PromoOut)
+async def create_promo(body: PromoIn, db: AsyncSession = Depends(get_db), _: bool = Depends(require_admin)):
+    p = PromoCode(**body.model_dump())
+    db.add(p)
+    await db.commit()
+    await db.refresh(p)
+    return p
+
+@router.delete("/promos/{pid}")
+async def delete_promo(pid: int, db: AsyncSession = Depends(get_db), _: bool = Depends(require_admin)):
+    await db.execute(delete(PromoCode).where(PromoCode.id == pid))
+    await db.commit()
+    return {"ok": True}
