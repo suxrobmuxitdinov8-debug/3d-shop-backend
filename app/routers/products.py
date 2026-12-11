@@ -15,7 +15,12 @@ async def list_news(db: AsyncSession = Depends(get_db)):
 @router.get("/meta/status", response_model=StoreStatus, tags=["meta"])
 async def store_status(db: AsyncSession = Depends(get_db)):
     s = await db.get(StoreSetting, 1)
-    return StoreStatus(orders_open=s.orders_open if s else True)
+    return StoreStatus(orders_open=s.orders_open if s else True,
+                       available_colors=s.available_colors if s else None,
+                       cost_per_gram=s.cost_per_gram if s else 250,
+                       banner_text=s.banner_text if s else "",
+                       banner_image=s.banner_image if s else None,
+                       banner_active=s.banner_active if s else False)
 
 @router.get("", response_model=list[ProductOut])
 async def list_products(db: AsyncSession = Depends(get_db), _u: dict = Depends(get_current_user)):

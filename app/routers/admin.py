@@ -1,13 +1,13 @@
 import cloudinary.uploader
 import cloudinary
 from fastapi import UploadFile, File, APIRouter, Depends, Header, HTTPException
-from sqlalchemy import select, func
+from sqlalchemy import select, func, delete, case
 from sqlalchemy.ext.asyncio import AsyncSession
 from datetime import datetime, timezone, timedelta
 
 from app.config import settings
 from app.database import get_db
-from app.models import Filament, PromoCode,  Product, Order, News, StoreSetting, OrderStatus, User
+from app.models import Filament, PromoCode, PromoRedemption, Product, Order, News, StoreSetting, OrderStatus, User
 from app.schemas import OrderAction,  FilamentIn, FilamentOut, PromoIn, PromoOut,  ProductIn, ProductOut, NewsIn, NewsOut, StoreStatus, UserOut, UserRate
 
 router = APIRouter()
@@ -23,11 +23,24 @@ async def l(db: AsyncSession = Depends(get_db)):
 async def c(data: ProductIn, db: AsyncSession = Depends(get_db)):
     p = Product(**data.model_dump()); db.add(p); await db.commit(); await db.refresh(p); return p
 
+@router.put("/products/{pid}", response_model=ProductOut, dependencies=[Depends(require_admin)])
+async def update_product(pid: int, data: ProductIn, db: AsyncSession = Depends(get_db)):
+    product = await db.get(Product, pid)
+    if not product:
+        raise HTTPException(404, "Товар не найден")
+    for key, value in data.model_dump(exclude_unset=True).items():
+        setattr(product, key, value)
+    await db.commit()
+    await db.refresh(product)
+    return product
+
 @router.delete("/products/{pid}", dependencies=[Depends(require_admin)])
 async def d(pid: int, db: AsyncSession = Depends(get_db)):
     p = await db.get(Product, pid)
     if not p: raise HTTPException(404)
-    p.is_active = False; await db.commit(); return {"ok": True}
+    await db.delete(p)
+    await db.commit()
+    return {"ok": True}
 
 @router.get("/news", response_model=list[NewsOut], dependencies=[Depends(require_admin)])
 async def nl(db: AsyncSession = Depends(get_db)):
@@ -36,6 +49,17 @@ async def nl(db: AsyncSession = Depends(get_db)):
 @router.post("/news", response_model=NewsOut, dependencies=[Depends(require_admin)])
 async def nc(data: NewsIn, db: AsyncSession = Depends(get_db)):
     n = News(**data.model_dump()); db.add(n); await db.commit(); await db.refresh(n); return n
+
+@router.put("/news/{news_id}", response_model=NewsOut, dependencies=[Depends(require_admin)])
+async def update_news(news_id: int, data: NewsIn, db: AsyncSession = Depends(get_db)):
+    item = await db.get(News, news_id)
+    if not item:
+        raise HTTPException(404, "Новость не найдена")
+    for key, value in data.model_dump(exclude_unset=True).items():
+        setattr(item, key, value)
+    await db.commit()
+    await db.refresh(item)
+    return item
 
 @router.post("/store-status", response_model=StoreStatus, dependencies=[Depends(require_admin)])
 async def ss(p: StoreStatus, db: AsyncSession = Depends(get_db)):
@@ -46,9 +70,60 @@ async def ss(p: StoreStatus, db: AsyncSession = Depends(get_db)):
         if p.available_colors is not None: s.available_colors = p.available_colors
     await db.commit(); return StoreStatus(orders_open=s.orders_open, available_colors=s.available_colors)
 
+@router.get("/settings", dependencies=[Depends(require_admin)])
+async def get_settings(db: AsyncSession = Depends(get_db)):
+    s = await db.get(StoreSetting, 1)
+    if not s:
+        s = StoreSetting(id=1)
+        db.add(s)
+        await db.commit()
+        await db.refresh(s)
+    return {"orders_open": s.orders_open, "cost_per_gram": s.cost_per_gram,
+            "banner_text": s.banner_text, "banner_image": s.banner_image,
+            "banner_active": s.banner_active}
+
+@router.put("/settings", dependencies=[Depends(require_admin)])
+async def update_settings(data: StoreStatus, db: AsyncSession = Depends(get_db)):
+    s = await db.get(StoreSetting, 1)
+    if not s:
+        s = StoreSetting(id=1)
+        db.add(s)
+    for key, value in data.model_dump(exclude_unset=True).items():
+        setattr(s, key, value)
+    await db.commit()
+    await db.refresh(s)
+    return {"orders_open": s.orders_open, "cost_per_gram": s.cost_per_gram,
+            "banner_text": s.banner_text, "banner_image": s.banner_image,
+            "banner_active": s.banner_active}
+
 @router.get("/users", response_model=list[UserOut], dependencies=[Depends(require_admin)])
 async def get_users(db: AsyncSession = Depends(get_db)):
-    return list(await db.scalars(select(User).order_by(User.created_at.desc())))
+    users = list(await db.scalars(select(User).order_by(User.created_at.desc()).limit(250)))
+    if not users:
+        return []
+    ids = [u.id for u in users]
+    order_rows = await db.execute(
+        select(Order.user_id, func.count(Order.id),
+               func.coalesce(func.sum(case((Order.status != OrderStatus.CANCELLED, Order.total), else_=0)), 0),
+               func.sum(case((Order.status == OrderStatus.CANCELLED, 1), else_=0)),
+               func.max(Order.created_at))
+        .where(Order.user_id.in_(ids)).group_by(Order.user_id))
+    promo_rows = await db.execute(
+        select(PromoRedemption.user_id, func.count(PromoRedemption.id))
+        .where(PromoRedemption.user_id.in_(ids)).group_by(PromoRedemption.user_id))
+    orders_by_user = {r[0]: (int(r[1] or 0), float(r[2] or 0), int(r[3] or 0), r[4]) for r in order_rows}
+    promos_by_user = {r[0]: int(r[1] or 0) for r in promo_rows}
+    result = []
+    for u in users:
+        count, spent, cancelled, last = orders_by_user.get(u.id, (0, 0.0, 0, None))
+        result.append({"id": u.id, "telegram_id": u.telegram_id, "username": u.username,
+                       "first_name": u.first_name, "rating": u.rating, "notes": u.notes, "tags": u.tags,
+                       "orders_count": count, "total_spent": spent, "cancelled_count": cancelled,
+                       "promos_count": promos_by_user.get(u.id, 0),
+                       "avg_check": spent / max(count - cancelled, 1),
+                       "last_order": last.isoformat() if last else None,
+                       "segment": "regular" if count >= 3 else "new"})
+    return result
 
 @router.post("/users/{user_id}/rate", dependencies=[Depends(require_admin)])
 async def rate_user(user_id: int, data: UserRate, db: AsyncSession = Depends(get_db)):
@@ -56,6 +131,16 @@ async def rate_user(user_id: int, data: UserRate, db: AsyncSession = Depends(get
     if not u: raise HTTPException(404)
     u.rating = data.rating
     await db.commit(); await db.refresh(u)
+    return {"ok": True}
+
+@router.put("/users/{user_id}", dependencies=[Depends(require_admin)])
+async def update_user(user_id: int, data: UserRate, db: AsyncSession = Depends(get_db)):
+    u = await db.get(User, user_id)
+    if not u:
+        raise HTTPException(404, "Клиент не найден")
+    for key, value in data.model_dump(exclude_unset=True).items():
+        setattr(u, key, value)
+    await db.commit()
     return {"ok": True}
 
 @router.get("/orders", dependencies=[Depends(require_admin)])
@@ -75,11 +160,18 @@ async def get_all_orders(db: AsyncSession = Depends(get_db)):
 
 @router.put("/orders/{order_id}/cancel", dependencies=[Depends(require_admin)])
 async def cancel_order(order_id: int, db: AsyncSession = Depends(get_db)):
-    o = await db.get(Order, order_id)
+    from sqlalchemy.orm import selectinload
+    o = await db.scalar(select(Order).where(Order.id == order_id).options(selectinload(Order.items)))
     if not o: raise HTTPException(404)
     if o.status != OrderStatus.NEW: raise HTTPException(400, "Только новые заказы можно отменить")
-    if datetime.now(timezone.utc) - o.created_at.replace(tzinfo=timezone.utc) > timedelta(hours=3):
+    created_at = o.created_at if o.created_at.tzinfo else o.created_at.replace(tzinfo=timezone.utc)
+    if datetime.now(timezone.utc) - created_at > timedelta(hours=3):
         raise HTTPException(400, "Нельзя отменить заказ спустя 3 часа")
+    for item in o.items:
+        if item.product_id:
+            product = await db.get(Product, item.product_id)
+            if product:
+                product.stock += item.quantity
     o.status = OrderStatus.CANCELLED
     await db.commit(); return {"ok": True}
 
@@ -135,13 +227,25 @@ async def get_filaments(db: AsyncSession = Depends(get_db), _: bool = Depends(re
     res = await db.execute(select(Filament).order_by(Filament.id.desc()))
     return res.scalars().all()
 
-@router.post("/filaments", response_model=FilamentOut)
+@router.post("/filaments")
 async def create_filament(body: FilamentIn, db: AsyncSession = Depends(get_db), _: bool = Depends(require_admin)):
+    result = await db.execute(select(Filament).where(
+        func.lower(Filament.color) == body.color.strip().lower(),
+        func.upper(Filament.material) == body.material.strip().upper(),
+        Filament.is_active.is_(True)))
+    existing = result.scalar_one_or_none()
+    if existing:
+        existing.grams_total += body.grams_total
+        existing.grams_left += body.grams_left
+        existing.cost_per_gram = body.cost_per_gram
+        await db.commit()
+        await db.refresh(existing)
+        return {"merged": True, "filament": existing}
     f = Filament(**body.model_dump())
     db.add(f)
     await db.commit()
     await db.refresh(f)
-    return f
+    return {"merged": False, "filament": f}
 
 @router.delete("/filaments/{fid}")
 async def delete_filament(fid: int, db: AsyncSession = Depends(get_db), _: bool = Depends(require_admin)):
@@ -157,11 +261,35 @@ async def get_promos(db: AsyncSession = Depends(get_db), _: bool = Depends(requi
 
 @router.post("/promos", response_model=PromoOut)
 async def create_promo(body: PromoIn, db: AsyncSession = Depends(get_db), _: bool = Depends(require_admin)):
-    p = PromoCode(**body.model_dump())
+    code = body.code.strip().upper()
+    duplicate = await db.scalar(select(PromoCode).where(func.upper(PromoCode.code) == code))
+    if duplicate:
+        raise HTTPException(409, "Такой промокод уже существует")
+    p = PromoCode(code=code, discount_percent=body.discount_percent,
+                  max_uses=body.max_uses, current_uses=0, is_active=body.is_active)
     db.add(p)
     await db.commit()
     await db.refresh(p)
     return p
+
+@router.put("/promos/{pid}", response_model=PromoOut)
+async def update_promo(pid: int, body: PromoIn, db: AsyncSession = Depends(get_db), _: bool = Depends(require_admin)):
+    promo = await db.get(PromoCode, pid)
+    if not promo:
+        raise HTTPException(404, "Промокод не найден")
+    code = body.code.strip().upper()
+    duplicate = await db.scalar(select(PromoCode).where(func.upper(PromoCode.code) == code, PromoCode.id != pid))
+    if duplicate:
+        raise HTTPException(409, "Такой промокод уже существует")
+    if body.max_uses < promo.current_uses:
+        raise HTTPException(400, "Лимит не может быть меньше уже использованных активаций")
+    promo.code = code
+    promo.discount_percent = body.discount_percent
+    promo.max_uses = body.max_uses
+    promo.is_active = body.is_active
+    await db.commit()
+    await db.refresh(promo)
+    return promo
 
 @router.delete("/promos/{pid}")
 async def delete_promo(pid: int, db: AsyncSession = Depends(get_db), _: bool = Depends(require_admin)):
@@ -198,44 +326,5 @@ async def update_order(order_id: int, body: OrderAction, db: AsyncSession = Depe
     if body.priority is not None: order.priority = body.priority
     if body.is_failed is not None: order.is_failed = body.is_failed
     if body.print_cost is not None: order.print_cost = body.print_cost
-    await db.commit()
-    return {"ok": True}
-
-@router.put("/orders/{order_id}/cancel")
-async def cancel_order(order_id: int, db: AsyncSession = Depends(get_db), _: bool = Depends(require_admin)):
-    res = await db.execute(select(Order).where(Order.id == order_id))
-    order = res.scalar_one_or_none()
-    if not order: raise HTTPException(404, "Order not found")
-    from datetime import datetime, timedelta, timezone
-    if datetime.now(timezone.utc) - order.created_at > timedelta(hours=3):
-        raise HTTPException(status_code=400, detail="Нельзя отменить заказ спустя 3 часа")
-    order.status = OrderStatus.CANCELLED
-    await db.commit()
-    return {"ok": True, "id": order_id}
-
-
-
-@router.post("/filaments")
-async def create_filament(body: dict, db: AsyncSession = Depends(get_db), _: bool = Depends(require_admin)):
-    from app.models import Filament
-    clean_color = body.get("color_name", "").strip()
-    clean_mat = body.get("material", "").strip().upper()
-    if not clean_color: raise HTTPException(400, "Укажите цвет")
-    res = await db.execute(select(Filament))
-    for f in res.scalars().all():
-        if f.color.lower() == clean_color.lower() and f.material.upper() == clean_mat:
-            f.grams_left += int(body.get("grams_left", 0))
-            await db.commit()
-            return {"ok": True, "merged": True}
-    f = Filament(color=clean_color, material=clean_mat, grams_total=int(body.get("grams_left", 1000)), grams_left=int(body.get("grams_left", 1000)), cost_per_gram=int(body.get("price_per_gram", 500)))
-    db.add(f)
-    await db.commit()
-    return {"ok": True}
-
-@router.post("/promos")
-async def create_promo(body: dict, db: AsyncSession = Depends(get_db), _: bool = Depends(require_admin)):
-    from app.models import PromoCode
-    p = PromoCode(code=body["code"].upper(), discount_percent=int(body["discount_percent"]), max_uses=int(body.get("max_uses", 100)))
-    db.add(p)
     await db.commit()
     return {"ok": True}

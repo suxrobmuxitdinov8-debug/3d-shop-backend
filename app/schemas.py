@@ -17,8 +17,8 @@ class ProductIn(BaseModel):
     image_url: str | None = None
     creality_url: str | None = None
     is_active: bool = True
-    stock: int = 0
-    weight_grams: int = 0
+    stock: int = Field(default=0, ge=0)
+    weight_grams: int = Field(default=0, ge=0)
 
 class OrderItemIn(BaseModel):
     product_id: int | None = None
@@ -26,12 +26,13 @@ class OrderItemIn(BaseModel):
 
 class OrderCreate(BaseModel):
     items: list[OrderItemIn] = []
+    promo_code: str | None = None
     contact_name: str = Field(min_length=1, max_length=200)
     contact_phone: str = Field(min_length=3, max_length=40)
     address: str | None = None
     comment: str | None = None
     custom_url: str | None = None
-    custom_weight: int | None = None
+    custom_weight: int | None = Field(default=None, ge=1)
     custom_color: str | None = None
 
 class OrderItemOut(BaseModel):
@@ -45,19 +46,20 @@ class OrderOut(BaseModel):
     address: str | None; comment: str | None
     custom_url: str | None = None; custom_weight: int | None = None; custom_color: str | None = None
     priority: int = 0; is_failed: bool = False; print_cost: Decimal = Decimal("0")
+    promo_code: str | None = None
     created_at: datetime; items: list[OrderItemOut]
 
 class UserOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: int; telegram_id: int; username: str | None; first_name: str | None
     rating: int; notes: str = ""; tags: str = ""
-    orders_count: int = 0; total_spent: float = 0; cancellations: int = 0
+    orders_count: int = 0; total_spent: float = 0; cancelled_count: int = 0; promos_count: int = 0
     avg_check: float = 0; last_order: str | None = None; segment: str = "new"
 
 class UserRate(BaseModel):
-    rating: int = 0
-    notes: str | None = None
-    tags: str | None = None
+    rating: int = Field(default=0, ge=0, le=5)
+    notes: str | None = Field(default=None, max_length=5000)
+    tags: str | None = Field(default=None, max_length=500)
 
 class NewsIn(BaseModel):
     title: str; body: str; is_published: bool = True
@@ -81,15 +83,15 @@ class FilamentOut(BaseModel):
 
 class FilamentIn(BaseModel):
     color: str; material: str = "PLA"
-    grams_total: int = 1000; grams_left: int = 1000
-    cost_per_gram: Decimal = Decimal("500")
+    grams_total: int = Field(default=1000, ge=0); grams_left: int = Field(default=1000, ge=0)
+    cost_per_gram: Decimal = Field(default=Decimal("500"), ge=0)
 
 class PromoOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
-    id: int; code: str; discount_percent: int; is_active: bool
+    id: int; code: str; discount_percent: int; max_uses: int; current_uses: int; is_active: bool
 
 class PromoIn(BaseModel):
-    code: str; discount_percent: int = 10; is_active: bool = True
+    code: str; discount_percent: int = Field(default=10, ge=1, le=100); max_uses: int = Field(default=100, ge=1); is_active: bool = True
 
 class OrderAction(BaseModel):
     status: OrderStatus | None = None

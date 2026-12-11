@@ -57,6 +57,7 @@ class Order(Base):
     priority: Mapped[int] = mapped_column(Integer, default=0)
     is_failed: Mapped[bool] = mapped_column(Boolean, default=False)
     print_cost: Mapped[Decimal] = mapped_column(Numeric(10, 2), default=0)
+    promo_code: Mapped[str | None] = mapped_column(String(50), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)
     user: Mapped["User"] = relationship(back_populates="orders")
     items: Mapped[list["OrderItem"]] = relationship(back_populates="order", cascade="all, delete-orphan")
@@ -85,7 +86,7 @@ class StoreSetting(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
     orders_open: Mapped[bool] = mapped_column(Boolean, default=True)
     available_colors: Mapped[str] = mapped_column(String(500), default="Черный, Белый, Серый")
-    cost_per_gram: Mapped[int] = mapped_column(Integer, default=500)
+    cost_per_gram: Mapped[int] = mapped_column(Integer, default=250)
     banner_text: Mapped[str] = mapped_column(String(500), default="")
     banner_image: Mapped[str|None] = mapped_column(String(500), nullable=True)
     banner_active: Mapped[bool] = mapped_column(Boolean, default=False)
@@ -109,4 +110,12 @@ class PromoCode(Base):
     max_uses: Mapped[int] = mapped_column(Integer, default=100)
     current_uses: Mapped[int] = mapped_column(Integer, default=0)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+class PromoRedemption(Base):
+    __tablename__ = "promo_redemptions"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    promo_code_id: Mapped[int] = mapped_column(ForeignKey("promo_codes.id", ondelete="CASCADE"), index=True)
+    order_id: Mapped[int] = mapped_column(ForeignKey("orders.id", ondelete="CASCADE"), unique=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
