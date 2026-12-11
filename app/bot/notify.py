@@ -30,9 +30,29 @@ async def notify_admin_new_order(order_id, contact_name, contact_phone, total, c
     
     kb = None
     if user_telegram_id:
-        kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="👤 Перейти в аккаунт клиента", url=f"tg://user?id={user_telegram_id}")]])
+        kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="✉️ Написать покупателю", callback_data=f"reply:{user_telegram_id}")]])
         
     try:
         await bot.send_message(settings.ADMIN_TELEGRAM_ID, text, parse_mode="HTML", reply_markup=kb, disable_web_page_preview=True)
     except Exception:
         logger.exception("notify failed")
+
+async def notify_admin_support(user_telegram_id, first_name, username, message, order_id=None):
+    from html import escape
+    text = "🆘 <b>Новое обращение в поддержку</b>\n\n"
+    text += f"👤 {escape(first_name or 'Покупатель')}"
+    if username:
+        text += f" (@{escape(username)})"
+    text += f"\n🆔 <code>{user_telegram_id}</code>"
+    if order_id is not None:
+        text += f"\n🛒 Заказ: #{order_id}"
+    text += f"\n\n{escape(message)}"
+    keyboard = InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="✉️ Ответить покупателю", callback_data=f"reply:{user_telegram_id}")
+    ]])
+    try:
+        await bot.send_message(settings.ADMIN_TELEGRAM_ID, text, parse_mode="HTML", reply_markup=keyboard)
+        return True
+    except Exception:
+        logger.exception("support notification failed")
+        return False
