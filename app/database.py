@@ -57,3 +57,5 @@ async def run_migrations() -> None:
 async def get_db():
     async with AsyncSessionLocal() as session:
         yield session
+
+init_db = run_migrations
