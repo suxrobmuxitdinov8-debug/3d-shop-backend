@@ -1,46 +1,59 @@
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine, AsyncSession
-from sqlalchemy.orm import DeclarativeBase
+import os
 from sqlalchemy import text
-from app.config import settings
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.orm import declarative_base
 
-engine = create_async_engine(settings.DATABASE_URL, echo=False, pool_pre_ping=True, pool_recycle=300, connect_args={"ssl": True})
-async_session = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+DATABASE_URL = os.getenv("DATABASE_URL", "sqlite+aiosqlite:///./shop_3d.db")
+if DATABASE_URL.startswith("postgres://"):
+    DATABASE_URL = DATABASE_URL.replace("postgres://", "postgresql+asyncpg://", 1)
+elif DATABASE_URL.startswith("postgresql://"):
+    DATABASE_URL = DATABASE_URL.replace("postgresql://", "postgresql+asyncpg://", 1)
 
-class Base(DeclarativeBase):
-    pass
+connect_args = {}
+if "postgresql" in DATABASE_URL and ("neon.tech" in DATABASE_URL or "sslmode" in DATABASE_URL):
+    connect_args["ssl"] = "require"
 
-async def get_db():
-    async with async_session() as s:
-        yield s
+engine = create_async_engine(DATABASE_URL, echo=False, pool_pre_ping=True, connect_args=connect_args)
+AsyncSessionLocal = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+Base = declarative_base()
 
-async def init_db():
-    from app import models  # noqa
+PG_MIGRATIONS = [
+    "ALTER TABLE users ADD COLUMN IF NOT EXISTS rating INTEGER NOT NULL DEFAULT 5",
+    "ALTER TABLE users ADD COLUMN IF NOT EXISTS notes TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE users ADD COLUMN IF NOT EXISTS tags VARCHAR(255) NOT NULL DEFAULT ''",
+    "ALTER TABLE products ADD COLUMN IF NOT EXISTS creality_url VARCHAR(512) NOT NULL DEFAULT ''",
+    "ALTER TABLE products ADD COLUMN IF NOT EXISTS stock INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE products ADD COLUMN IF NOT EXISTS weight_grams INTEGER NOT NULL DEFAULT 50",
+    "ALTER TABLE orders ADD COLUMN IF NOT EXISTS custom_url VARCHAR(512) NOT NULL DEFAULT ''",
+    "ALTER TABLE orders ADD COLUMN IF NOT EXISTS custom_weight INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE orders ADD COLUMN IF NOT EXISTS custom_color VARCHAR(120) NOT NULL DEFAULT ''",
+    "ALTER TABLE orders ADD COLUMN IF NOT EXISTS print_cost DOUBLE PRECISION NOT NULL DEFAULT 0",
+    "ALTER TABLE orders ADD COLUMN IF NOT EXISTS priority VARCHAR(32) NOT NULL DEFAULT 'normal'",
+    "ALTER TABLE order_items DROP CONSTRAINT IF EXISTS order_items_product_id_fkey",
+    "ALTER TABLE order_items ADD CONSTRAINT order_items_product_id_fkey FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE SET NULL",
+    "ALTER TABLE promo_codes ADD COLUMN IF NOT EXISTS max_uses INTEGER NOT NULL DEFAULT 100",
+    "ALTER TABLE promo_codes ADD COLUMN IF NOT EXISTS current_uses INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE filaments ADD COLUMN IF NOT EXISTS grams_total DOUBLE PRECISION NOT NULL DEFAULT 1000",
+    "ALTER TABLE filaments ADD COLUMN IF NOT EXISTS grams_left DOUBLE PRECISION NOT NULL DEFAULT 1000",
+    "ALTER TABLE filaments ADD COLUMN IF NOT EXISTS cost_per_gram DOUBLE PRECISION NOT NULL DEFAULT 250",
+    "ALTER TABLE news ADD COLUMN IF NOT EXISTS is_published BOOLEAN NOT NULL DEFAULT TRUE",
+    "ALTER TABLE store_settings ADD COLUMN IF NOT EXISTS orders_open BOOLEAN NOT NULL DEFAULT TRUE",
+    "ALTER TABLE store_settings ADD COLUMN IF NOT EXISTS cost_per_gram INTEGER NOT NULL DEFAULT 250",
+    "ALTER TABLE store_settings ADD COLUMN IF NOT EXISTS banner_text VARCHAR(512) NOT NULL DEFAULT ''",
+    "ALTER TABLE store_settings ADD COLUMN IF NOT EXISTS banner_image VARCHAR(512) NOT NULL DEFAULT ''",
+    "ALTER TABLE store_settings ADD COLUMN IF NOT EXISTS banner_active BOOLEAN NOT NULL DEFAULT FALSE",
+]
+
+async def run_migrations() -> None:
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
-        # Migrations
-        for sql in [
-            "ALTER TABLE users ADD COLUMN IF NOT EXISTS notes TEXT DEFAULT ''",
-            "ALTER TABLE users ADD COLUMN IF NOT EXISTS tags VARCHAR(500) DEFAULT ''",
-            "ALTER TABLE users ADD COLUMN IF NOT EXISTS rating INTEGER DEFAULT 0",
-            "ALTER TABLE products ADD COLUMN IF NOT EXISTS stock INTEGER DEFAULT 0",
-            "ALTER TABLE products ADD COLUMN IF NOT EXISTS weight_grams INTEGER DEFAULT 0",
-            "ALTER TABLE promos ADD COLUMN IF NOT EXISTS max_uses INTEGER DEFAULT 100",
-            "ALTER TABLE promos ADD COLUMN IF NOT EXISTS current_uses INTEGER DEFAULT 0",
-            "ALTER TABLE order_items ALTER COLUMN product_id DROP NOT NULL",
-            "ALTER TABLE order_items DROP CONSTRAINT IF EXISTS order_items_product_id_fkey",
-            "ALTER TABLE order_items ADD CONSTRAINT order_items_product_id_fkey FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE SET NULL",
-            "ALTER TABLE orders ADD COLUMN IF NOT EXISTS custom_url VARCHAR(500)",
-            "ALTER TABLE orders ADD COLUMN IF NOT EXISTS custom_weight INTEGER",
-            "ALTER TABLE orders ADD COLUMN IF NOT EXISTS custom_color VARCHAR(50)",
-            "ALTER TABLE orders ADD COLUMN IF NOT EXISTS priority INTEGER DEFAULT 0",
-            "ALTER TABLE orders ADD COLUMN IF NOT EXISTS is_failed BOOLEAN DEFAULT FALSE",
-            "ALTER TABLE orders ADD COLUMN IF NOT EXISTS print_cost NUMERIC(10,2) DEFAULT 0",
-            "ALTER TABLE store_settings ADD COLUMN IF NOT EXISTS cost_per_gram INTEGER DEFAULT 500",
-            "ALTER TABLE store_settings ADD COLUMN IF NOT EXISTS banner_text VARCHAR(500) DEFAULT ''",
-            "ALTER TABLE store_settings ADD COLUMN IF NOT EXISTS banner_image VARCHAR(500)",
-            "ALTER TABLE store_settings ADD COLUMN IF NOT EXISTS banner_active BOOLEAN DEFAULT FALSE",
-        ]:
-            try:
-                await conn.execute(text(sql))
-            except Exception:
-                pass
+        if engine.dialect.name == "postgresql":
+            for stmt in PG_MIGRATIONS:
+                try:
+                    await conn.execute(text(stmt))
+                except Exception:
+                    pass
+
+async def get_db():
+    async with AsyncSessionLocal() as session:
+        yield session
