@@ -106,5 +106,7 @@ class PromoCode(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     code: Mapped[str] = mapped_column(String(50), unique=True)
     discount_percent: Mapped[int] = mapped_column(Integer, default=10)
+    max_uses: Mapped[int] = mapped_column(Integer, default=100)
+    current_uses: Mapped[int] = mapped_column(Integer, default=0)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

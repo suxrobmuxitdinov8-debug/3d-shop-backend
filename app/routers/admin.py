@@ -205,8 +205,37 @@ async def update_order(order_id: int, body: OrderAction, db: AsyncSession = Depe
 async def cancel_order(order_id: int, db: AsyncSession = Depends(get_db), _: bool = Depends(require_admin)):
     res = await db.execute(select(Order).where(Order.id == order_id))
     order = res.scalar_one_or_none()
-    if not order:
-        raise HTTPException(404, "Order not found")
+    if not order: raise HTTPException(404, "Order not found")
+    from datetime import datetime, timedelta, timezone
+    if datetime.now(timezone.utc) - order.created_at > timedelta(hours=3):
+        raise HTTPException(status_code=400, detail="Нельзя отменить заказ спустя 3 часа")
     order.status = OrderStatus.CANCELLED
+    await db.commit()
+    return {"ok": True, "id": order_id}
+
+
+
+@router.post("/filaments")
+async def create_filament(body: dict, db: AsyncSession = Depends(get_db), _: bool = Depends(require_admin)):
+    from app.models import Filament
+    clean_color = body.get("color_name", "").strip()
+    clean_mat = body.get("material", "").strip().upper()
+    if not clean_color: raise HTTPException(400, "Укажите цвет")
+    res = await db.execute(select(Filament))
+    for f in res.scalars().all():
+        if f.color.lower() == clean_color.lower() and f.material.upper() == clean_mat:
+            f.grams_left += int(body.get("grams_left", 0))
+            await db.commit()
+            return {"ok": True, "merged": True}
+    f = Filament(color=clean_color, material=clean_mat, grams_total=int(body.get("grams_left", 1000)), grams_left=int(body.get("grams_left", 1000)), cost_per_gram=int(body.get("price_per_gram", 500)))
+    db.add(f)
+    await db.commit()
+    return {"ok": True}
+
+@router.post("/promos")
+async def create_promo(body: dict, db: AsyncSession = Depends(get_db), _: bool = Depends(require_admin)):
+    from app.models import PromoCode
+    p = PromoCode(code=body["code"].upper(), discount_percent=int(body["discount_percent"]), max_uses=int(body.get("max_uses", 100)))
+    db.add(p)
     await db.commit()
     return {"ok": True}

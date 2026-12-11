@@ -24,6 +24,8 @@ async def init_db():
             "ALTER TABLE users ADD COLUMN IF NOT EXISTS rating INTEGER DEFAULT 0",
             "ALTER TABLE products ADD COLUMN IF NOT EXISTS stock INTEGER DEFAULT 0",
             "ALTER TABLE products ADD COLUMN IF NOT EXISTS weight_grams INTEGER DEFAULT 0",
+            "ALTER TABLE promos ADD COLUMN IF NOT EXISTS max_uses INTEGER DEFAULT 100",
+            "ALTER TABLE promos ADD COLUMN IF NOT EXISTS current_uses INTEGER DEFAULT 0",
             "ALTER TABLE order_items ALTER COLUMN product_id DROP NOT NULL",
             "ALTER TABLE order_items DROP CONSTRAINT IF EXISTS order_items_product_id_fkey",
             "ALTER TABLE order_items ADD CONSTRAINT order_items_product_id_fkey FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE SET NULL",
