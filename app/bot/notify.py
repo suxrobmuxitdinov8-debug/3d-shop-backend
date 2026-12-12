@@ -36,7 +36,8 @@ async def notify_admin_new_order(order_id, contact_name, contact_phone, total, c
     text += f"📞 Тел: {contact_phone}\n\n"
     
     if custom_url:
-        text += f"🖨 <b>Печать на заказ</b>\n🔗 <a href='{custom_url}'>Модель</a>\n⚖️ {custom_weight}г, 🎨 {custom_color}\n\n"
+        weight_text = f"{custom_weight}г" if custom_weight else "вес не указан"
+        text += f"🖨 <b>Печать на заказ</b>\n🔗 <a href='{custom_url}'>Модель</a>\n⚖️ {weight_text}, 🎨 {custom_color or 'не выбран'}\n\n"
     else:
         text += f"{items_text}\n\n"
         

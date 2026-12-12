@@ -37,13 +37,12 @@ async def create_order(p: OrderCreate, db: AsyncSession = Depends(get_db), tg: d
         prod.sales_count += it.quantity
         prod.stock -= it.quantity
     if p.custom_url:
-        if not p.custom_weight or p.custom_weight < 1:
-            raise HTTPException(400, "Укажите вес модели для печати")
         cost_per_gram = st.cost_per_gram if st else 250
-        custom_total = Decimal(p.custom_weight) * Decimal(cost_per_gram)
+        custom_total = Decimal(p.custom_weight or 0) * Decimal(cost_per_gram)
         total += custom_total
         currency = currency or Currency.UZS
-        lines.append(f"• Индивидуальная печать — {p.custom_weight} г — {custom_total} UZS")
+        weight_label = f"{p.custom_weight} г" if p.custom_weight else "вес нужно уточнить"
+        lines.append(f"• Индивидуальная печать — {weight_label} — {custom_total} UZS")
     promo = None
     if p.promo_code:
         promo = await db.scalar(select(PromoCode).where(

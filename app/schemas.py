@@ -99,3 +99,6 @@ class OrderAction(BaseModel):
     priority: int | None = None
     is_failed: bool | None = None
     print_cost: Decimal | None = None
+
+class ResetConfirmation(BaseModel):
+    confirmation: str

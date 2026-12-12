@@ -7,6 +7,7 @@ from app.models import Order
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 import re
+import asyncio
 
 router = Router()
 pending_admin_replies: dict[int, int] = {}
@@ -37,6 +38,27 @@ async def forward_to_admin(m: Message):
                 await m.answer(f"✅ Сообщение по заказу #{order_id} отправлено покупателю.")
             except Exception:
                 await m.answer("Не удалось отправить сообщение. Покупатель должен открыть чат с ботом и нажать /start.")
+            return
+        if m.text and m.text.startswith("/news"):
+            match = re.fullmatch(r"/news(?:@\w+)?(?:\s+([\s\S]+))?", m.text.strip())
+            announcement = ((match.group(1) if match else "") or "").strip()
+            if not announcement:
+                await m.answer("Формат: /news Текст объявления")
+                return
+            from app.models import User, News
+            async with AsyncSessionLocal() as db:
+                recipients = list(await db.scalars(select(User.telegram_id).order_by(User.id)))
+                db.add(News(title=announcement[:200], body=announcement, is_published=True))
+                await db.commit()
+            sent = failed = 0
+            for customer_id in recipients:
+                try:
+                    await bot.send_message(customer_id, f"📢 Объявление магазина:\n\n{announcement}")
+                    sent += 1
+                except Exception:
+                    failed += 1
+                await asyncio.sleep(0.05)
+            await m.answer(f"✅ Объявление опубликовано в витрине. Отправлено: {sent}; не доставлено: {failed}.")
             return
         customer_id = pending_admin_replies.get(m.from_user.id)
         if customer_id:

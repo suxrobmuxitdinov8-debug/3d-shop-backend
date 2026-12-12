@@ -1,14 +1,14 @@
 import cloudinary.uploader
 import cloudinary
 from fastapi import UploadFile, File, APIRouter, Depends, Header, HTTPException
-from sqlalchemy import select, func, delete, case
+from sqlalchemy import select, func, delete, case, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from datetime import datetime, timezone, timedelta
 
 from app.config import settings
 from app.database import get_db
-from app.models import Filament, PromoCode, PromoRedemption, Product, Order, News, StoreSetting, OrderStatus, User
-from app.schemas import OrderAction,  FilamentIn, FilamentOut, PromoIn, PromoOut,  ProductIn, ProductOut, NewsIn, NewsOut, StoreStatus, UserOut, UserRate
+from app.models import Filament, PromoCode, PromoRedemption, Product, Order, OrderItem, News, StoreSetting, OrderStatus, User
+from app.schemas import OrderAction, FilamentIn, FilamentOut, PromoIn, PromoOut, ProductIn, ProductOut, NewsIn, NewsOut, StoreStatus, UserOut, UserRate, ResetConfirmation
 
 router = APIRouter()
 
@@ -307,11 +307,56 @@ async def delete_news(news_id: int, db: AsyncSession = Depends(get_db), _: bool 
 
 @router.post("/upload")
 async def upload_image(file: UploadFile = File(...), _: bool = Depends(require_admin)):
+    import io
     try:
-        res = cloudinary.uploader.upload(file.file, folder="3d_shop")
+        if settings.CLOUDINARY_URL:
+            cloudinary.config(cloudinary_url=settings.CLOUDINARY_URL, secure=True)
+        config = cloudinary.config()
+        if not config.api_key or not config.api_secret:
+            raise HTTPException(status_code=503, detail="Загрузка фото не настроена: проверьте CLOUDINARY_URL в настройках backend.")
+        if not file.content_type or not file.content_type.startswith("image/"):
+            raise HTTPException(status_code=415, detail="Выберите файл изображения (JPG, PNG, WebP и т. п.).")
+        contents = await file.read()
+        if not contents:
+            raise HTTPException(status_code=400, detail="Выбранный файл пуст.")
+        if len(contents) > 10 * 1024 * 1024:
+            raise HTTPException(status_code=413, detail="Размер фото не должен превышать 10 МБ.")
+        res = cloudinary.uploader.upload(io.BytesIO(contents), folder="3d_shop", resource_type="image")
         return {"url": res["secure_url"]}
+    except HTTPException:
+        raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=502, detail=f"Хранилище фото отклонило загрузку: {e}")
+
+
+@router.post("/maintenance/order-history", dependencies=[Depends(require_admin)])
+async def clear_order_history(data: ResetConfirmation, db: AsyncSession = Depends(get_db)):
+    if data.confirmation != "CLEAR_ORDER_HISTORY":
+        raise HTTPException(400, "Подтверждение не совпало.")
+    order_count = int(await db.scalar(select(func.count(Order.id))) or 0)
+    await db.execute(delete(PromoRedemption))
+    await db.execute(delete(OrderItem))
+    await db.execute(delete(Order))
+    await db.execute(update(Product).values(sales_count=0))
+    await db.execute(update(PromoCode).values(current_uses=0))
+    await db.commit()
+    return {"ok": True, "deleted_orders": order_count}
+
+
+@router.post("/maintenance/customers", dependencies=[Depends(require_admin)])
+async def clear_customer_database(data: ResetConfirmation, db: AsyncSession = Depends(get_db)):
+    if data.confirmation != "DELETE_CUSTOMERS_AND_ORDERS":
+        raise HTTPException(400, "Подтверждение не совпало.")
+    customer_count = int(await db.scalar(select(func.count(User.id))) or 0)
+    order_count = int(await db.scalar(select(func.count(Order.id))) or 0)
+    await db.execute(delete(PromoRedemption))
+    await db.execute(delete(OrderItem))
+    await db.execute(delete(Order))
+    await db.execute(delete(User))
+    await db.execute(update(Product).values(sales_count=0))
+    await db.execute(update(PromoCode).values(current_uses=0))
+    await db.commit()
+    return {"ok": True, "deleted_customers": customer_count, "deleted_orders": order_count}
 
 
 
