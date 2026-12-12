@@ -1,10 +1,13 @@
 import logging
 from contextlib import asynccontextmanager
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, Depends, HTTPException
+from fastapi.responses import Response
 from fastapi.middleware.cors import CORSMiddleware
 from aiogram.types import Update
 from app.config import settings
-from app.database import init_db
+from app.database import init_db, get_db
+from app.models import ImageAsset
+from sqlalchemy.ext.asyncio import AsyncSession
 from app.bot.handlers import bot, dispatcher
 from app.routers import products, orders, admin, support, users
 
@@ -25,6 +28,14 @@ app.add_middleware(CORSMiddleware, allow_origin_regex=r"https://.*\.pages\.dev",
 
 @app.get("/health")
 async def health(): return {"status": "ok"}
+
+@app.get("/api/images/{image_id}")
+async def get_product_image(image_id: str, db: AsyncSession = Depends(get_db)):
+    image = await db.get(ImageAsset, image_id)
+    if not image:
+        raise HTTPException(404, "Фото не найдено")
+    return Response(content=image.data, media_type=image.content_type,
+                    headers={"Cache-Control": "public, max-age=31536000, immutable"})
 
 @app.post("/webhook")
 async def wh(r: Request):

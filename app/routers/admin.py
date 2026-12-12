@@ -1,5 +1,7 @@
 import cloudinary.uploader
 import cloudinary
+import logging
+import uuid
 from fastapi import UploadFile, File, APIRouter, Depends, Header, HTTPException
 from sqlalchemy import select, func, delete, case, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -7,10 +9,11 @@ from datetime import datetime, timezone, timedelta
 
 from app.config import settings
 from app.database import get_db
-from app.models import Filament, PromoCode, PromoRedemption, Product, Order, OrderItem, News, StoreSetting, OrderStatus, User
+from app.models import Filament, PromoCode, PromoRedemption, Product, Order, OrderItem, News, ImageAsset, StoreSetting, OrderStatus, User
 from app.schemas import OrderAction, FilamentIn, FilamentOut, PromoIn, PromoOut, ProductIn, ProductOut, NewsIn, NewsOut, StoreStatus, UserOut, UserRate, ResetConfirmation
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
 
 async def require_admin(x_admin_secret: str = Header(..., alias="X-Admin-Secret")):
     if x_admin_secret != settings.ADMIN_SECRET: raise HTTPException(401)
@@ -306,27 +309,37 @@ async def delete_news(news_id: int, db: AsyncSession = Depends(get_db), _: bool 
 
 
 @router.post("/upload")
-async def upload_image(file: UploadFile = File(...), _: bool = Depends(require_admin)):
+async def upload_image(file: UploadFile = File(...), db: AsyncSession = Depends(get_db), _: bool = Depends(require_admin)):
     import io
-    try:
-        if settings.CLOUDINARY_URL:
+    allowed_types = {"image/jpeg", "image/png", "image/webp", "image/gif"}
+    if file.content_type not in allowed_types:
+        raise HTTPException(status_code=415, detail="Поддерживаются JPG, PNG, WebP и GIF.")
+    contents = await file.read()
+    if not contents:
+        raise HTTPException(status_code=400, detail="Выбранный файл пуст.")
+    if len(contents) > 10 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="Размер фото не должен превышать 10 МБ.")
+
+    if settings.CLOUDINARY_URL:
+        try:
             cloudinary.config(cloudinary_url=settings.CLOUDINARY_URL, secure=True)
-        config = cloudinary.config()
-        if not config.api_key or not config.api_secret:
-            raise HTTPException(status_code=503, detail="Загрузка фото не настроена: проверьте CLOUDINARY_URL в настройках backend.")
-        if not file.content_type or not file.content_type.startswith("image/"):
-            raise HTTPException(status_code=415, detail="Выберите файл изображения (JPG, PNG, WebP и т. п.).")
-        contents = await file.read()
-        if not contents:
-            raise HTTPException(status_code=400, detail="Выбранный файл пуст.")
-        if len(contents) > 10 * 1024 * 1024:
-            raise HTTPException(status_code=413, detail="Размер фото не должен превышать 10 МБ.")
-        res = cloudinary.uploader.upload(io.BytesIO(contents), folder="3d_shop", resource_type="image")
-        return {"url": res["secure_url"]}
-    except HTTPException:
-        raise
+            config = cloudinary.config()
+            if config.api_key and config.api_secret:
+                res = cloudinary.uploader.upload(io.BytesIO(contents), folder="3d_shop", resource_type="image")
+                return {"url": res["secure_url"]}
+        except Exception:
+            logger.warning("Cloudinary upload failed; storing product image in database", exc_info=True)
+
+    image_id = str(uuid.uuid4())
+    db.add(ImageAsset(id=image_id, content_type=file.content_type, data=contents))
+    try:
+        await db.commit()
     except Exception as e:
-        raise HTTPException(status_code=502, detail=f"Хранилище фото отклонило загрузку: {e}")
+        await db.rollback()
+        logger.exception("Database image storage failed")
+        raise HTTPException(status_code=503, detail="Не удалось сохранить фото в базе магазина.") from e
+    base_url = settings.WEBHOOK_BASE_URL.rstrip("/")
+    return {"url": f"{base_url}/api/images/{image_id}"}
 
 
 @router.post("/maintenance/order-history", dependencies=[Depends(require_admin)])
