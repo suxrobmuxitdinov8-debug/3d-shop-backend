@@ -6,7 +6,7 @@ from aiogram.types import Update
 from app.config import settings
 from app.database import init_db
 from app.bot.handlers import bot, dispatcher
-from app.routers import products, orders, admin, support
+from app.routers import products, orders, admin, support, users
 
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger(__name__)
@@ -37,3 +37,4 @@ app.include_router(products.router, prefix="/api/products", tags=["products"])
 app.include_router(orders.router, prefix="/api/orders", tags=["orders"])
 app.include_router(admin.router, prefix="/api/admin", tags=["admin"])
 app.include_router(support.router, prefix="/api/support", tags=["support"])
+app.include_router(users.router, prefix="/api/users", tags=["users"])

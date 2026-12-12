@@ -5,6 +5,22 @@ from app.bot.handlers import bot
 
 logger = logging.getLogger(__name__)
 
+async def notify_customer_order_status(user_telegram_id, order_id, status):
+    messages = {
+        "confirmed": f"✅ Заказ #{order_id} одобрен. Если есть вопросы, ответьте на это сообщение — мы увидим ваш ответ здесь, в Telegram.",
+        "printing": f"🖨 Заказ #{order_id} передан в печать.",
+        "shipped": f"📦 Заказ #{order_id} готов к отправке.",
+        "done": f"🎉 Заказ #{order_id} завершён. Спасибо за покупку!",
+        "cancelled": f"Заказ #{order_id} отменён. Если это ошибка, ответьте на это сообщение.",
+    }
+    message = messages.get(status)
+    if not message or not user_telegram_id:
+        return
+    try:
+        await bot.send_message(user_telegram_id, message)
+    except Exception:
+        logger.exception("Could not notify customer about order %s", order_id)
+
 async def notify_admin_new_order(order_id, contact_name, contact_phone, total, currency, items_text,
                                  address, comment, custom_url=None, custom_weight=None, custom_color=None,
                                  user_telegram_id=None, user_username=None, user_first_name=None):

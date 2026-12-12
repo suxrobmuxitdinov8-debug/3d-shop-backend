@@ -9,6 +9,7 @@ from app.database import get_db
 from app.models import Order, OrderItem, Product, PromoCode, PromoRedemption, User, StoreSetting, OrderStatus, Currency
 from app.schemas import OrderCreate, OrderOut
 from app.bot.notify import notify_admin_new_order
+from app.user_service import upsert_telegram_user
 
 router = APIRouter()
 
@@ -17,10 +18,9 @@ async def create_order(p: OrderCreate, db: AsyncSession = Depends(get_db), tg: d
     st = await db.get(StoreSetting, 1)
     if st and not st.orders_open:
         raise HTTPException(409, "Магазин не принимает заказы")
-    user = await db.scalar(select(User).where(User.telegram_id == tg["id"]))
-    if not user:
-        user = User(telegram_id=tg["id"], username=tg.get("username"), first_name=tg.get("first_name"), address=p.address)
-        db.add(user); await db.flush()
+    user = await upsert_telegram_user(db, tg)
+    if p.address:
+        user.address = p.address
     total = Decimal("0"); currency = None; items = []; lines = []
     if not p.items and not p.custom_url:
         raise HTTPException(400, "Добавьте товар или ссылку на модель для печати")

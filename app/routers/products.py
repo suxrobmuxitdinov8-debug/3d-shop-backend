@@ -3,7 +3,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth import get_current_user
 from app.database import get_db
-from app.models import Product, News, StoreSetting
+from app.models import Product, News, StoreSetting, Filament
 from app.schemas import ProductOut, NewsOut, StoreStatus
 
 router = APIRouter()
@@ -15,8 +15,11 @@ async def list_news(db: AsyncSession = Depends(get_db)):
 @router.get("/meta/status", response_model=StoreStatus, tags=["meta"])
 async def store_status(db: AsyncSession = Depends(get_db)):
     s = await db.get(StoreSetting, 1)
+    colors = list(await db.scalars(
+        select(Filament.color).where(Filament.is_active.is_(True)).distinct().order_by(Filament.color)
+    ))
     return StoreStatus(orders_open=s.orders_open if s else True,
-                       available_colors=s.available_colors if s else None,
+                       available_colors=", ".join(colors),
                        cost_per_gram=s.cost_per_gram if s else 250,
                        banner_text=s.banner_text if s else "",
                        banner_image=s.banner_image if s else None,

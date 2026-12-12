@@ -98,7 +98,7 @@ async def update_settings(data: StoreStatus, db: AsyncSession = Depends(get_db))
 
 @router.get("/users", response_model=list[UserOut], dependencies=[Depends(require_admin)])
 async def get_users(db: AsyncSession = Depends(get_db)):
-    users = list(await db.scalars(select(User).order_by(User.created_at.desc()).limit(250)))
+    users = list(await db.scalars(select(User).order_by(User.created_at.desc())))
     if not users:
         return []
     ids = [u.id for u in users]
@@ -118,6 +118,7 @@ async def get_users(db: AsyncSession = Depends(get_db)):
         count, spent, cancelled, last = orders_by_user.get(u.id, (0, 0.0, 0, None))
         result.append({"id": u.id, "telegram_id": u.telegram_id, "username": u.username,
                        "first_name": u.first_name, "rating": u.rating, "notes": u.notes, "tags": u.tags,
+                       "created_at": u.created_at,
                        "orders_count": count, "total_spent": spent, "cancelled_count": cancelled,
                        "promos_count": promos_by_user.get(u.id, 0),
                        "avg_check": spent / max(count - cancelled, 1),
@@ -318,13 +319,18 @@ async def upload_image(file: UploadFile = File(...), _: bool = Depends(require_a
 
 @router.put("/orders/{order_id}")
 async def update_order(order_id: int, body: OrderAction, db: AsyncSession = Depends(get_db), _: bool = Depends(require_admin)):
-    res = await db.execute(select(Order).where(Order.id == order_id))
+    from sqlalchemy.orm import selectinload
+    res = await db.execute(select(Order).where(Order.id == order_id).options(selectinload(Order.user)))
     order = res.scalar_one_or_none()
     if not order:
         raise HTTPException(404, "Order not found")
+    previous_status = order.status
     if body.status is not None: order.status = body.status
     if body.priority is not None: order.priority = body.priority
     if body.is_failed is not None: order.is_failed = body.is_failed
     if body.print_cost is not None: order.print_cost = body.print_cost
     await db.commit()
+    if body.status is not None and body.status != previous_status:
+        from app.bot.notify import notify_customer_order_status
+        await notify_customer_order_status(order.user.telegram_id, order.id, body.status.value)
     return {"ok": True}

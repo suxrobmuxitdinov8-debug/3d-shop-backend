@@ -52,6 +52,7 @@ class OrderOut(BaseModel):
 class UserOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: int; telegram_id: int; username: str | None; first_name: str | None
+    created_at: datetime
     rating: int; notes: str = ""; tags: str = ""
     orders_count: int = 0; total_spent: float = 0; cancelled_count: int = 0; promos_count: int = 0
     avg_check: float = 0; last_order: str | None = None; segment: str = "new"

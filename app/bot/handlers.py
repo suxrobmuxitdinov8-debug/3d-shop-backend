@@ -2,6 +2,11 @@ from aiogram import Bot, Dispatcher, Router
 from aiogram.types import Message, CallbackQuery, ForceReply
 from aiogram.filters import CommandStart
 from app.config import settings
+from app.database import AsyncSessionLocal
+from app.models import Order
+from sqlalchemy import select
+from sqlalchemy.orm import selectinload
+import re
 
 router = Router()
 pending_admin_replies: dict[int, int] = {}
@@ -15,6 +20,24 @@ async def forward_to_admin(m: Message):
     if not m.from_user:
         return
     if m.from_user.id == settings.ADMIN_TELEGRAM_ID:
+        if m.text and m.text.startswith(("/send", "/message")):
+            match = re.fullmatch(r"/(?:send|message)(?:@\w+)?\s+#?(\d+)\s+([\s\S]+)", m.text.strip())
+            if not match:
+                await m.answer("Формат: /send #4 Текст сообщения")
+                return
+            order_id, text = int(match.group(1)), match.group(2).strip()
+            async with AsyncSessionLocal() as db:
+                order = await db.scalar(select(Order).where(Order.id == order_id).options(selectinload(Order.user)))
+                if not order:
+                    await m.answer(f"Заказ #{order_id} не найден.")
+                    return
+                customer_id = order.user.telegram_id
+            try:
+                await bot.send_message(customer_id, f"✉️ Сообщение по заказу #{order_id}:\n\n{text}")
+                await m.answer(f"✅ Сообщение по заказу #{order_id} отправлено покупателю.")
+            except Exception:
+                await m.answer("Не удалось отправить сообщение. Покупатель должен открыть чат с ботом и нажать /start.")
+            return
         customer_id = pending_admin_replies.get(m.from_user.id)
         if customer_id:
             try:

@@ -85,7 +85,7 @@ class StoreSetting(Base):
     __tablename__ = "store_settings"
     id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
     orders_open: Mapped[bool] = mapped_column(Boolean, default=True)
-    available_colors: Mapped[str] = mapped_column(String(500), default="Черный, Белый, Серый")
+    available_colors: Mapped[str] = mapped_column(String(500), default="")
     cost_per_gram: Mapped[int] = mapped_column(Integer, default=250)
     banner_text: Mapped[str] = mapped_column(String(500), default="")
     banner_image: Mapped[str|None] = mapped_column(String(500), nullable=True)
