@@ -9,8 +9,8 @@ from datetime import datetime, timezone, timedelta
 
 from app.config import settings
 from app.database import get_db
-from app.models import Filament, PromoCode, PromoRedemption, Product, Order, OrderItem, News, ImageAsset, StoreSetting, OrderStatus, User
-from app.schemas import OrderAction, FilamentIn, FilamentOut, PromoIn, PromoOut, ProductIn, ProductOut, NewsIn, NewsOut, StoreStatus, UserOut, UserRate, ResetConfirmation
+from app.models import Filament, PromoCode, PromoRedemption, Product, Order, OrderItem, News, ImageAsset, StoreSetting, OrderStatus, User, PrintJob, Review
+from app.schemas import OrderAction, StartPrintIn, ReviewReplyIn, DeleteOrderIn, FilamentIn, FilamentOut, PromoIn, PromoOut, ProductIn, ProductOut, NewsIn, NewsOut, StoreStatus, UserOut, UserRate, ResetConfirmation
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -181,8 +181,8 @@ async def cancel_order(order_id: int, db: AsyncSession = Depends(get_db)):
 
 @router.get("/analytics", dependencies=[Depends(require_admin)])
 async def an(db: AsyncSession = Depends(get_db)):
-    total = await db.scalar(select(func.count(Order.id)))
-    revenue = await db.scalar(select(func.coalesce(func.sum(Order.total), 0)))
+    total = await db.scalar(select(func.count(Order.id)).where(Order.status != OrderStatus.CANCELLED))
+    revenue = await db.scalar(select(func.coalesce(func.sum(Order.total), 0)).where(Order.status != OrderStatus.CANCELLED))
     new = await db.scalar(select(func.count(Order.id)).where(Order.status == OrderStatus.NEW))
     top = await db.scalars(select(Product).order_by(Product.sales_count.desc()).limit(5))
     return {"total_orders": total, "total_revenue": float(revenue or 0), "new_orders": new,
@@ -196,8 +196,8 @@ from datetime import date
 @router.get("/dashboard", dependencies=[Depends(require_admin)])
 async def get_dashboard(db: AsyncSession = Depends(get_db)):
     today = datetime.now(timezone.utc).date()
-    orders_today = await db.scalar(select(func.count(Order.id)).where(func.date(Order.created_at) == today))
-    revenue_today = await db.scalar(select(func.coalesce(func.sum(Order.total), 0)).where(func.date(Order.created_at) == today))
+    orders_today = await db.scalar(select(func.count(Order.id)).where(func.date(Order.created_at) == today, Order.status != OrderStatus.CANCELLED))
+    revenue_today = await db.scalar(select(func.coalesce(func.sum(Order.total), 0)).where(func.date(Order.created_at) == today, Order.status != OrderStatus.CANCELLED))
     new_clients = await db.scalar(select(func.count(User.id)).where(func.date(User.created_at) == today))
     in_printing = await db.scalar(select(func.count(Order.id)).where(Order.status == OrderStatus.PRINTING))
     aov = await db.scalar(select(func.avg(Order.total)))
@@ -209,7 +209,7 @@ async def get_chart(db: AsyncSession = Depends(get_db)):
     days = [today - timedelta(days=i) for i in range(6, -1, -1)]
     res = []
     for d in days:
-        rev = await db.scalar(select(func.coalesce(func.sum(Order.total), 0)).where(func.date(Order.created_at) == d))
+        rev = await db.scalar(select(func.coalesce(func.sum(Order.total), 0)).where(func.date(Order.created_at) == d, Order.status != OrderStatus.CANCELLED))
         res.append({"date": d.strftime("%d.%m"), "revenue": float(rev or 0)})
     return res
 
@@ -382,6 +382,8 @@ async def update_order(order_id: int, body: OrderAction, db: AsyncSession = Depe
     order = res.scalar_one_or_none()
     if not order:
         raise HTTPException(404, "Order not found")
+    if body.status == OrderStatus.PRINTING and order.status != OrderStatus.PRINTING:
+        raise HTTPException(400, "Укажите граммы и цвет через действие «Начать печать».")
     previous_status = order.status
     if body.status is not None: order.status = body.status
     if body.priority is not None: order.priority = body.priority
@@ -391,4 +393,80 @@ async def update_order(order_id: int, body: OrderAction, db: AsyncSession = Depe
     if body.status is not None and body.status != previous_status:
         from app.bot.notify import notify_customer_order_status
         await notify_customer_order_status(order.user.telegram_id, order.id, body.status.value)
+    return {"ok": True}
+
+@router.post("/orders/{order_id}/start-print", dependencies=[Depends(require_admin)])
+async def start_print(order_id: int, body: StartPrintIn, db: AsyncSession = Depends(get_db)):
+    from sqlalchemy.orm import selectinload
+    order = await db.scalar(select(Order).where(Order.id == order_id).options(selectinload(Order.user)).with_for_update())
+    if not order:
+        raise HTTPException(404, "Заказ не найден")
+    if order.status not in (OrderStatus.NEW, OrderStatus.CONFIRMED):
+        raise HTTPException(409, "Печать можно начать только для нового заказа.")
+    if await db.get(PrintJob, order_id):
+        raise HTTPException(409, "Материал для этого заказа уже списан.")
+    filament = await db.scalar(select(Filament).where(
+        func.lower(Filament.color) == body.color.strip().lower(),
+        Filament.is_active.is_(True), Filament.grams_left >= body.grams
+    ).order_by(Filament.id).with_for_update())
+    if not filament:
+        alternatives = list(await db.scalars(select(Filament).where(
+            Filament.is_active.is_(True), Filament.grams_left >= body.grams
+        ).order_by(Filament.grams_left.desc())))
+        if alternatives:
+            colors = ", ".join(f"{f.color} ({f.grams_left} г)" for f in alternatives)
+            raise HTTPException(409, f"Недостаточно филамента «{body.color}». Доступные цвета: {colors}.")
+        same_color = await db.scalar(select(Filament.grams_left).where(
+            func.lower(Filament.color) == body.color.strip().lower(), Filament.is_active.is_(True)))
+        raise HTTPException(409, f"Для печати нужно {body.grams} г, остаток выбранного цвета: {same_color or 0} г. Добавьте филамент или выберите другую модель.")
+    filament.grams_left -= body.grams
+    db.add(PrintJob(order_id=order.id, filament_id=filament.id, grams=body.grams))
+    order.status = OrderStatus.PRINTING
+    await db.commit()
+    await db.refresh(order)
+    from app.bot.notify import notify_customer_order_status
+    try:
+        await notify_customer_order_status(order.user.telegram_id, order.id, order.status.value)
+    except Exception:
+        logger.exception("Could not notify customer after print start")
+    return {"ok": True, "grams_left": filament.grams_left, "color": filament.color}
+
+@router.delete("/orders/{order_id}", dependencies=[Depends(require_admin)])
+async def delete_order(order_id: int, body: DeleteOrderIn, db: AsyncSession = Depends(get_db)):
+    if body.confirmation != "DELETE_ORDER":
+        raise HTTPException(400, "Подтвердите удаление заказа.")
+    from sqlalchemy.orm import selectinload
+    order = await db.scalar(select(Order).where(Order.id == order_id).options(selectinload(Order.items)))
+    if not order:
+        raise HTTPException(404, "Заказ не найден")
+    # Deleting an order removes it from every order-based report. Consumed filament stays consumed.
+    await db.execute(delete(PromoRedemption).where(PromoRedemption.order_id == order_id))
+    for item in order.items:
+        if item.product_id:
+            product = await db.get(Product, item.product_id)
+            if product:
+                product.sales_count = max(0, product.sales_count - item.quantity)
+    await db.delete(order)
+    await db.commit()
+    return {"ok": True}
+
+@router.get("/reviews", dependencies=[Depends(require_admin)])
+async def list_reviews(db: AsyncSession = Depends(get_db)):
+    rows = await db.execute(select(Review, Order, User).join(Order, Review.order_id == Order.id).join(User, Review.user_id == User.id).order_by(Review.created_at.desc()))
+    return [{"id": r.id, "order_id": o.id, "customer": u.first_name or u.username or str(u.telegram_id), "rating": r.rating, "text": r.text, "admin_reply": r.admin_reply, "created_at": r.created_at.isoformat()} for r, o, u in rows]
+
+@router.put("/reviews/{review_id}", dependencies=[Depends(require_admin)])
+async def reply_review(review_id: int, body: ReviewReplyIn, db: AsyncSession = Depends(get_db)):
+    review = await db.get(Review, review_id)
+    if not review:
+        raise HTTPException(404, "Отзыв не найден")
+    review.admin_reply = body.admin_reply.strip()
+    await db.commit()
+    user = await db.get(User, review.user_id)
+    if user:
+        try:
+            from app.bot.handlers import bot
+            await bot.send_message(user.telegram_id, f"Ответ магазина на ваш отзыв к заказу #{review.order_id}:\n\n{review.admin_reply.strip()}")
+        except Exception:
+            logger.exception("Could not send review reply to Telegram user")
     return {"ok": True}

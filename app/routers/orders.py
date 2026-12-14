@@ -6,8 +6,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 from app.auth import get_current_user
 from app.database import get_db
-from app.models import Order, OrderItem, Product, PromoCode, PromoRedemption, User, StoreSetting, OrderStatus, Currency
-from app.schemas import OrderCreate, OrderOut
+from app.models import Order, OrderItem, Product, PromoCode, PromoRedemption, User, StoreSetting, OrderStatus, Currency, Review
+from app.schemas import OrderCreate, OrderOut, ReviewIn
 from app.bot.notify import notify_admin_new_order
 from app.user_service import upsert_telegram_user
 
@@ -99,3 +99,23 @@ async def my_orders(db: AsyncSession = Depends(get_db), tg: dict = Depends(get_c
     return list(await db.scalars(
         select(Order).where(Order.user_id == user.id).options(selectinload(Order.items)).order_by(Order.created_at.desc())
     ))
+
+@router.get("/reviews/my")
+async def my_reviews(db: AsyncSession = Depends(get_db), tg: dict = Depends(get_current_user)):
+    user = await db.scalar(select(User).where(User.telegram_id == tg["id"]))
+    if not user: return []
+    rows = await db.execute(select(Review).where(Review.user_id == user.id))
+    return [{"order_id": r.order_id, "rating": r.rating, "text": r.text, "admin_reply": r.admin_reply} for r in rows.scalars()]
+
+@router.post("/{order_id}/review")
+async def add_review(order_id: int, body: ReviewIn, db: AsyncSession = Depends(get_db), tg: dict = Depends(get_current_user)):
+    user = await db.scalar(select(User).where(User.telegram_id == tg["id"]))
+    if not user: raise HTTPException(404, "Клиент не найден")
+    order = await db.scalar(select(Order).where(Order.id == order_id, Order.user_id == user.id))
+    if not order: raise HTTPException(404, "Заказ не найден")
+    if order.status != OrderStatus.DONE: raise HTTPException(409, "Оставить отзыв можно после завершения заказа.")
+    existing = await db.scalar(select(Review).where(Review.order_id == order.id))
+    if existing: raise HTTPException(409, "Отзыв для этого заказа уже отправлен.")
+    review = Review(order_id=order.id, user_id=user.id, rating=body.rating, text=body.text.strip())
+    db.add(review); await db.commit()
+    return {"ok": True}

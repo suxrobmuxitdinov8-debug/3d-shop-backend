@@ -100,5 +100,19 @@ class OrderAction(BaseModel):
     is_failed: bool | None = None
     print_cost: Decimal | None = None
 
+class StartPrintIn(BaseModel):
+    grams: int = Field(gt=0, le=10000)
+    color: str = Field(min_length=1, max_length=50)
+
+class ReviewIn(BaseModel):
+    rating: int = Field(ge=1, le=5)
+    text: str = Field(default="", max_length=1000)
+
+class ReviewReplyIn(BaseModel):
+    admin_reply: str = Field(min_length=1, max_length=1000)
+
+class DeleteOrderIn(BaseModel):
+    confirmation: str
+
 class ResetConfirmation(BaseModel):
     confirmation: str
