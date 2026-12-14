@@ -3,10 +3,25 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth import get_current_user
 from app.database import get_db
-from app.models import Product, News, StoreSetting, Filament
+from app.models import Product, News, StoreSetting, Filament, Review, OrderItem, Order
 from app.schemas import ProductOut, NewsOut, StoreStatus
 
 router = APIRouter()
+
+@router.get("/meta/reviews", tags=["meta"])
+async def public_reviews(db: AsyncSession = Depends(get_db)):
+    reviews = list(await db.scalars(select(Review).order_by(Review.created_at.desc()).limit(30)))
+    if not reviews:
+        return []
+    order_ids = [r.order_id for r in reviews]
+    rows = await db.execute(select(OrderItem.order_id, Product.title).join(Product, Product.id == OrderItem.product_id).where(OrderItem.order_id.in_(order_ids)))
+    titles: dict[int, list[str]] = {}
+    for order_id, title in rows:
+        titles.setdefault(order_id, []).append(title)
+    return [{"id": r.id, "product": ", ".join(titles.get(r.order_id, [])) or "Индивидуальная печать",
+             "customer": "Покупатель", "rating": r.rating, "text": r.text,
+             "admin_reply": r.admin_reply, "created_at": r.created_at.isoformat() if r.created_at else None}
+            for r in reviews]
 
 @router.get("/meta/news", response_model=list[NewsOut], tags=["meta"])
 async def list_news(db: AsyncSession = Depends(get_db)):
